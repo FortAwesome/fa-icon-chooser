@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/) and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ---
+## Unreleased
+
+### Changed
+
+- Replaced the separate family and style dropdowns with a single style picker next to the search field. It shows a preview of every available family-style, grouped by family. Previews are only loaded once the picker is opened.
+
 ## [0.11.0](https://github.com/FortAwesome/fa-icon-chooser/releases/tag/0.11.0) - 2026-07-17
 
 ### Added

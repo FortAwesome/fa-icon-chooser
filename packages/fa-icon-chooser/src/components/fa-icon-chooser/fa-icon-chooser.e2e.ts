@@ -429,4 +429,59 @@ describe('fa-icon-chooser', () => {
     const detail = await page.find('fa-icon-chooser >>> p.margin-bottom-3xl');
     expect(normalize(detail.textContent)).toContain('Not sure where to start?');
   });
+
+  // Focus and geometry aren't simulated in the spec tests, so keyboard use needs a browser.
+  it('supports choosing a style with the keyboard', async () => {
+    const page = await newE2EPage();
+    await page.setContent('<div id="container"></div>');
+
+    await page.$eval('#container', (elm: any) => {
+      const ic = document.createElement('fa-icon-chooser');
+
+      ic.getUrlText = () => {
+        (window as any)['FontAwesome'] = {
+          dom: { css: () => '/* fake css */' },
+          findIconDefinition: () => ({ prefix: 'fas', iconName: 'fake', icon: [512, 512, [], 'f00d', 'M1 1z'] }),
+        };
+        return Promise.resolve('// fake JavaScript');
+      };
+
+      ic.handleQuery = () => Promise.resolve({ data: { search: [] } });
+      ic.setAttribute('version', '7.0.0');
+      elm.appendChild(ic);
+    });
+
+    await page.waitForChanges();
+
+    const state = () =>
+      page.evaluate(() => {
+        const root = document.querySelector('fa-icon-chooser').shadowRoot;
+        return {
+          label: root.querySelector('.style-picker-toggle').getAttribute('aria-label'),
+          isOpen: !!root.querySelector('[role="listbox"]'),
+          focused: root.activeElement?.textContent.trim(),
+        };
+      });
+
+    const press = async (key: any) => {
+      await page.keyboard.press(key);
+      await page.waitForChanges();
+      return state();
+    };
+
+    const toggle = await page.find('fa-icon-chooser >>> .style-picker-toggle');
+    await toggle.focus();
+
+    // Opening moves focus to the selected style, and Escape returns it.
+    expect(await press('Enter')).toEqual({ label: 'Icon style: Classic Solid', isOpen: true, focused: 'Solid' });
+    expect(await press('Escape')).toEqual({ label: 'Icon style: Classic Solid', isOpen: false, focused: 'Classic Solid' });
+
+    // Arrow keys only move focus; Enter selects.
+    await press('Enter');
+    expect(await press('ArrowLeft')).toEqual({ label: 'Icon style: Classic Solid', isOpen: true, focused: 'Regular' });
+    expect((await press('Home')).focused).toBe('Brands');
+    expect((await press('End')).focused).toBe('Solid');
+    await press('ArrowLeft');
+    expect(await press('Enter')).toEqual({ label: 'Icon style: Classic Regular', isOpen: false, focused: 'Classic Regular' });
+  });
 });

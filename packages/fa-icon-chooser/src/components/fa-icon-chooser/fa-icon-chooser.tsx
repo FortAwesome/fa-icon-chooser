@@ -1,4 +1,4 @@
-import { Component, Element, Event, EventEmitter, h, Prop, State } from '@stencil/core';
+import { Component, Element, Event, EventEmitter, h, Listen, Prop, State } from '@stencil/core';
 import capitalize from 'lodash/capitalize';
 import debounce from 'lodash/debounce';
 import find from 'lodash/find';
@@ -177,6 +177,11 @@ const KIT_METADATA_QUERY = `
       }
       `;
 
+// The icon used to preview each family-style in the style picker. It's available in every
+// official family-style, except for Brands, and has two visible layers in duotone styles.
+const PREVIEW_ICON_NAME = 'envelope';
+const BRANDS_PREVIEW_ICON_NAME = 'font-awesome';
+
 /**
  * @slot fatal-error-heading - heading for fatal error message
  * @slot fatal-error-detail - details for fatal error message
@@ -352,6 +357,12 @@ export class FaIconChooser {
   @State()
   selectedStyle: string = 'solid';
 
+  @State()
+  isStylePickerOpen: boolean = false;
+
+  // Set when opening the style picker, to move focus to the selected style once it renders.
+  shouldFocusSelectedStyle: boolean = false;
+
   svgApi?: any;
 
   svgFetchBaseUrl?: string;
@@ -400,21 +411,105 @@ export class FaIconChooser {
     return Object.keys(this.familyStyles).sort();
   }
 
-  selectFamily(e: any): void {
-    const fam = e.target.value;
-    if ('string' === typeof fam && 'object' === typeof this.familyStyles[fam]) {
-      this.selectedFamily = fam;
-      const styles = this.getStylesForSelectedFamily();
-      this.selectedStyle = styles[0];
+  selectFamilyStyle(family: string, style: string): void {
+    if (this.getPrefixForFamilyStyle(family, style)) {
+      this.selectedFamily = family;
+      this.selectedStyle = style;
       this.loadShowcaseForSelectionIfNeeded();
     }
   }
 
-  selectStyle(e: any): void {
-    const style = e.target.value;
-    if ('string' === typeof style && 'string' === typeof this.selectedFamily && 'object' === typeof this.familyStyles[this.selectedFamily]) {
-      this.selectedStyle = style;
-      this.loadShowcaseForSelectionIfNeeded();
+  toggleStylePicker(): void {
+    this.isStylePickerOpen = !this.isStylePickerOpen;
+    this.shouldFocusSelectedStyle = this.isStylePickerOpen;
+  }
+
+  closeStylePicker(): void {
+    this.isStylePickerOpen = false;
+    this.host.shadowRoot.querySelector<HTMLElement>('.style-picker-toggle')?.focus();
+  }
+
+  @Listen('click', { target: 'document' })
+  onDocumentClick(e: MouseEvent): void {
+    // The event is retargeted outside of the Shadow DOM, so look for the picker in its path.
+    const isInStylePicker = e.composedPath().some(el => (el as HTMLElement).classList?.contains('style-picker'));
+
+    if (this.isStylePickerOpen && !isInStylePicker) {
+      this.isStylePickerOpen = false;
+    }
+  }
+
+  onStylePickerFocusOut(e: FocusEvent): void {
+    const picker = e.currentTarget as HTMLElement;
+
+    if (e.relatedTarget && !picker.contains(e.relatedTarget as Node)) {
+      this.isStylePickerOpen = false;
+    }
+  }
+
+  onStylePickerKeyDown(e: KeyboardEvent): void {
+    if (!this.isStylePickerOpen) {
+      return;
+    }
+
+    if ('Escape' === e.key) {
+      // Only close the picker, not a modal that the Icon Chooser may be in.
+      e.preventDefault();
+      e.stopPropagation();
+      this.closeStylePicker();
+      return;
+    }
+
+    const options = Array.from(this.host.shadowRoot.querySelectorAll<HTMLElement>('.style-option'));
+    const current = options.indexOf(e.target as HTMLElement);
+
+    if (current === -1) {
+      return;
+    }
+
+    let next: HTMLElement | undefined;
+
+    switch (e.key) {
+      case 'ArrowRight':
+        next = options[current + 1];
+        break;
+      case 'ArrowLeft':
+        next = options[current - 1];
+        break;
+      case 'ArrowDown':
+        next = this.closestOptionInNextRow(options[current], options.slice(current + 1));
+        break;
+      case 'ArrowUp':
+        next = this.closestOptionInNextRow(options[current], options.slice(0, current).reverse());
+        break;
+      case 'Home':
+        next = options[0];
+        break;
+      case 'End':
+        next = options[options.length - 1];
+        break;
+      default:
+        return;
+    }
+
+    e.preventDefault();
+    next?.focus();
+  }
+
+  // Given the options following the current one, in the direction of navigation, finds the
+  // one in the nearest other row that is horizontally closest to it.
+  closestOptionInNextRow(current: HTMLElement, following: HTMLElement[]): HTMLElement | undefined {
+    const { top, left } = current.getBoundingClientRect();
+    const positions = following.map(option => ({ option, rect: option.getBoundingClientRect() })).filter(({ rect }) => rect.top !== top);
+    const nextRow = positions.filter(({ rect }) => rect.top === positions[0].rect.top);
+    nextRow.sort((a, b) => Math.abs(a.rect.left - left) - Math.abs(b.rect.left - left));
+    return nextRow[0]?.option;
+  }
+
+  componentDidRender(): void {
+    if (this.shouldFocusSelectedStyle) {
+      this.shouldFocusSelectedStyle = false;
+      this.host.shadowRoot.querySelector<HTMLElement>('.style-option[aria-selected="true"]')?.focus();
     }
   }
 
@@ -444,12 +539,8 @@ export class FaIconChooser {
     return this.getPrefixForFamilyStyle(this.selectedFamily, this.selectedStyle);
   }
 
-  getStylesForSelectedFamily(): string[] {
-    if ('string' === typeof this.selectedFamily && 'object' === typeof this.familyStyles[this.selectedFamily]) {
-      return Object.keys(this.familyStyles[this.selectedFamily]).sort();
-    } else {
-      return [];
-    }
+  getStylesForFamily(family: string): string[] {
+    return Object.keys(this.familyStyles[family] || {}).sort();
   }
 
   buildFamilyStyleReverseLookup(): void {
@@ -998,6 +1089,83 @@ export class FaIconChooser {
       .join(' ');
   }
 
+  renderStylePreview(family: string, style: string, iconSize?: string) {
+    const prefix = this.getPrefixForFamilyStyle(family, style);
+    const upload = this.iconUploadsAsIconUploadLookups().find(lookup => lookup.prefix === prefix);
+
+    return (
+      <fa-icon
+        {...this.commonFaIconProps}
+        key={`preview-${prefix}`}
+        size={iconSize}
+        stylePrefix={prefix}
+        familyStylePathSegment={this.prefixToFamilyStylePathSegment(prefix)}
+        name={'fab' === prefix ? BRANDS_PREVIEW_ICON_NAME : PREVIEW_ICON_NAME}
+        iconUpload={upload?.iconUpload}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  renderStylePicker() {
+    const selectedLabel = `${this.labelForFamilyOrStyle(this.selectedFamily)} ${this.labelForFamilyOrStyle(this.selectedStyle)}`;
+
+    return (
+      <div class="style-picker" onKeyDown={this.onStylePickerKeyDown.bind(this)} onFocusout={this.onStylePickerFocusOut.bind(this)}>
+        <button
+          type="button"
+          class="style-picker-toggle"
+          aria-haspopup="listbox"
+          aria-expanded={`${this.isStylePickerOpen}`}
+          aria-label={`Icon style: ${selectedLabel}`}
+          onClick={this.toggleStylePicker.bind(this)}
+        >
+          {this.renderStylePreview(this.selectedFamily, this.selectedStyle)}
+          <span class="style-picker-label">{selectedLabel}</span>
+          <span class="style-picker-caret" aria-hidden="true"></span>
+        </button>
+        {this.isStylePickerOpen && (
+          <div class="style-picker-options" role="listbox" aria-label="Icon style">
+            {this.getFamilies().map((family: string) => (
+              <div
+                role="group"
+                class={{ 'style-family': true, 'has-multiple-styles': this.getStylesForFamily(family).length > 1 }}
+                aria-label={this.labelForFamilyOrStyle(family)}
+                key={family}
+              >
+                <div class="style-family-name" aria-hidden="true">
+                  {this.labelForFamilyOrStyle(family)}
+                </div>
+                <div class="style-options">
+                  {this.getStylesForFamily(family).map((style: string) => {
+                    const isSelected = family === this.selectedFamily && style === this.selectedStyle;
+                    return (
+                      <button
+                        type="button"
+                        role="option"
+                        class="style-option"
+                        key={`${family}-${style}`}
+                        aria-selected={`${isSelected}`}
+                        tabindex={isSelected ? 0 : -1}
+                        onClick={() => {
+                          this.selectFamilyStyle(family, style);
+                          this.closeStylePicker();
+                        }}
+                      >
+                        {this.renderStylePreview(family, style, '2x')}
+                        <span class="style-option-name">{this.labelForFamilyOrStyle(style)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   shouldEmitSvgData(): boolean {
     // This override is subject to the Font Awesome plan license terms
     // at https://fontawesome.com/plans and https://fontawesome.com/support.
@@ -1060,8 +1228,8 @@ export class FaIconChooser {
           <label htmlFor="search" class="margin-bottom-xs margin-left-xl sr-only">
             {this.pro() ? this.slot('search-field-label-pro') : this.slot('search-field-label-free')} {this.resolvedVersion()}
           </label>
-          <div class="margin-bottom-md">
-            <div class="wrap-search margin-bottom-3xs with-icon-before">
+          <div class="search-row">
+            <div class="wrap-search with-icon-before">
               <fa-icon {...this.commonFaIconProps} stylePrefix="fas" familyStylePathSegment="solid" name="search" class="icons-search-decorative"></fa-icon>
               <input
                 type="text"
@@ -1073,28 +1241,7 @@ export class FaIconChooser {
                 placeholder={this.searchInputPlaceholder || SEARCH_FIELD_PLACEHOLDER_DEFAULT}
               ></input>
             </div>
-          </div>
-
-          <div class="style-selectors row">
-            <div class="column-6">
-              <select name="family-select" onChange={this.selectFamily.bind(this)}>
-                {this.getFamilies().map((family: string) => (
-                  <option selected={family === this.selectedFamily} value={family}>
-                    {this.labelForFamilyOrStyle(family)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div class="column-6">
-              <select name="style-select" onChange={this.selectStyle.bind(this)}>
-                {this.getStylesForSelectedFamily().map((style: string) => (
-                  <option selected={style == this.selectedStyle} value={style}>
-                    {this.labelForFamilyOrStyle(style)}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {this.getFamilies().length > 0 && this.renderStylePicker()}
           </div>
         </form>
         <p class="muted size-sm text-center margin-top-xs margin-bottom-xs">

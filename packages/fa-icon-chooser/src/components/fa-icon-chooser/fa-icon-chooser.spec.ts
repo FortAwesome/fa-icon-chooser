@@ -491,7 +491,7 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     const { page } = await mountKit(handleQuery);
 
     // Switch to classic/regular (far) with an empty query: its showcase fetch starts but stays pending.
-    page.rootInstance.selectStyle({ target: { value: 'regular' } });
+    page.rootInstance.selectFamilyStyle('classic', 'regular');
     await flushPromises();
     expect(page.rootInstance.isLoadingShowcase).toBe(true);
 
@@ -551,13 +551,13 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     expect(showcaseCalls(handleQuery)[0][1]).toEqual(expect.objectContaining({ selector: { prefix: 'fas' } }));
 
     // Switching to a new style triggers exactly one new fetch.
-    page.rootInstance.selectStyle({ target: { value: 'regular' } });
+    page.rootInstance.selectFamilyStyle('classic', 'regular');
     await page.waitForChanges();
     expect(showcaseCalls(handleQuery).length).toBe(2);
     expect(showcaseCalls(handleQuery)[1][1]).toEqual(expect.objectContaining({ selector: { prefix: 'far' } }));
 
     // Re-selecting an already-loaded style does not refetch (in-memory cache).
-    page.rootInstance.selectStyle({ target: { value: 'solid' } });
+    page.rootInstance.selectFamilyStyle('classic', 'solid');
     await page.waitForChanges();
     expect(showcaseCalls(handleQuery).length).toBe(2);
   });
@@ -568,7 +568,7 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     const { page } = await mountKit(handleQuery);
 
     const beforeCustom = showcaseCalls(handleQuery).length;
-    page.rootInstance.selectFamily({ target: { value: 'kit' } });
+    page.rootInstance.selectFamilyStyle('kit', 'custom');
     await page.waitForChanges();
 
     // No new showcase fetch for the custom family-style.
@@ -578,6 +578,53 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     const filtered = page.rootInstance.filteredIcons();
     expect(filtered.map((i: any) => i.iconName)).toContain('my-logo');
     filtered.forEach((i: any) => expect(i.prefix).toBe('fak'));
+  });
+
+  describe('style picker', () => {
+    const picker = (page: any) => {
+      const root = page.root.shadowRoot;
+      return {
+        toggle: root.querySelector('.style-picker-toggle'),
+        listbox: root.querySelector('[role="listbox"]'),
+        options: Array.from(root.querySelectorAll('.style-option')) as Array<any>,
+      };
+    };
+
+    it('only shows the options, and loads their previews, once opened', async () => {
+      const { page } = await mountKit(makeHandleQuery());
+      expect(picker(page).toggle.getAttribute('aria-label')).toBe('Icon style: Classic Solid');
+      expect(picker(page).toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(picker(page).listbox).toBeNull();
+
+      picker(page).toggle.click();
+      await page.waitForChanges();
+
+      expect(picker(page).toggle.getAttribute('aria-expanded')).toBe('true');
+      const groups = Array.from(picker(page).listbox.querySelectorAll('[role="group"]')).map((g: any) => g.getAttribute('aria-label'));
+      expect(groups).toEqual(['Classic', 'Kit', 'Kit Duotone']);
+      expect(picker(page).options.map(o => o.textContent.trim())).toEqual(['Brands', 'Regular', 'Solid', 'Custom', 'Custom']);
+      expect(picker(page).options.map(o => o.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true', 'false', 'false']);
+    });
+
+    it('selects a family-style with a single click, loads its showcase, and closes', async () => {
+      const handleQuery = makeHandleQuery();
+      const { page } = await mountKit(handleQuery);
+      picker(page).toggle.click();
+      await page.waitForChanges();
+      picker(page).options[1].click();
+      await page.waitForChanges();
+
+      expect(page.rootInstance.getSelectedPrefix()).toBe('far');
+      expect(showcaseCalls(handleQuery).map(c => c[1].selector.prefix)).toEqual(['fas', 'far']);
+      expect(picker(page).listbox).toBeNull();
+      expect(picker(page).toggle.getAttribute('aria-label')).toBe('Icon style: Classic Regular');
+    });
+
+    it('ignores family-styles that are not available', async () => {
+      const { page } = await mountKit(makeHandleQuery());
+      page.rootInstance.selectFamilyStyle('whiteboard', 'semibold');
+      expect(page.rootInstance.getSelectedPrefix()).toBe('fas');
+    });
   });
 
   // T016 [US2] — offered family-styles are limited to the kit subset
@@ -663,7 +710,7 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     const handleQuery = makeHandleQuery(searchKitCustomResponse);
     const { page } = await mountKit(handleQuery);
 
-    page.rootInstance.selectFamily({ target: { value: 'kit' } });
+    page.rootInstance.selectFamilyStyle('kit', 'custom');
     await page.waitForChanges();
 
     page.rootInstance.query = 'my';
@@ -728,7 +775,7 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     expect(page.rootInstance.filteredIcons().map((i: any) => i.iconName)).toContain('my-official');
 
     // Switch to the custom (kit) family while the query is still active.
-    page.rootInstance.selectFamily({ target: { value: 'kit' } });
+    page.rootInstance.selectFamilyStyle('kit', 'custom');
     await flushPromises();
     await page.waitForChanges();
 
@@ -747,14 +794,14 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     const { page } = await mountKit(handleQuery);
 
     // Start on the custom (kit) family and search (CUSTOM). The upload shows under fak.
-    page.rootInstance.selectFamily({ target: { value: 'kit' } });
+    page.rootInstance.selectFamilyStyle('kit', 'custom');
     await page.waitForChanges();
     page.rootInstance.query = 'my';
     await page.rootInstance.updateQueryResults('my');
     expect(page.rootInstance.filteredIcons().map((i: any) => i.iconName)).toContain('my-logo');
 
     // Switch back to an official family while the query is still active.
-    page.rootInstance.selectFamily({ target: { value: 'classic' } });
+    page.rootInstance.selectFamilyStyle('classic', 'solid');
     await flushPromises();
     await page.waitForChanges();
 
