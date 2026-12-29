@@ -484,4 +484,43 @@ describe('fa-icon-chooser', () => {
     await press('ArrowLeft');
     expect(await press('Enter')).toEqual({ label: 'Icon style: Classic Regular', isOpen: false, focused: 'Classic Regular' });
   });
+
+  // Uses real fa-icon elements, which the spec tests don't render.
+  it('still emits the chosen icon after opening and closing the style picker', async () => {
+    const page = await newE2EPage();
+    await page.setContent('<div id="container"></div>');
+
+    await page.$eval('#container', (elm: any) => {
+      const ic = document.createElement('fa-icon-chooser');
+
+      ic.getUrlText = () => {
+        (window as any)['FontAwesome'] = {
+          dom: { css: () => '/* fake css */' },
+          findIconDefinition: ({ prefix, iconName }) => ({ prefix, iconName, icon: [512, 512, [], 'f00d', 'M1 1z'] }),
+        };
+        return Promise.resolve('// fake JavaScript');
+      };
+
+      ic.handleQuery = () => Promise.resolve({ data: { search: [] } });
+      ic.addEventListener('finish', (e: any) => ((window as any).chosen = e.detail));
+      ic.setAttribute('version', '7.0.0');
+      elm.appendChild(ic);
+    });
+
+    await page.waitForChanges();
+
+    const toggle = await page.find('fa-icon-chooser >>> .style-picker-toggle');
+    await toggle.press('Enter');
+    await page.waitForChanges();
+    await page.keyboard.press('Escape');
+    await page.waitForChanges();
+
+    const { name, chosen } = await page.evaluate(() => {
+      const button = document.querySelector('fa-icon-chooser').shadowRoot.querySelector('.wrap-icon button') as HTMLElement;
+      button.click();
+      return { name: button.textContent.trim(), chosen: (window as any).chosen };
+    });
+
+    expect(chosen).toMatchObject({ iconName: name, prefix: 'fas', family: 'classic', style: 'solid' });
+  });
 });

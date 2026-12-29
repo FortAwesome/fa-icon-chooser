@@ -25,6 +25,7 @@ import {
   kitRevisionFromResponse,
   showcaseCacheKeyFromResponse,
   searchModeForPrefix,
+  sortByPreference,
   UrlTextFetcher,
 } from '../../utils/utils';
 import { faSadTear, faTire } from '../../utils/icons';
@@ -287,6 +288,23 @@ export class FaIconChooser {
   includeFamilyStyle: (familyStyle: FamilyStyle) => boolean = _familyStyle => true;
 
   /**
+   * Optional list of familyStyles, in order of preference.
+   *
+   * The first one that is available will be initially selected, and the style
+   * picker will be sorted in this order, grouped by family. Any available
+   * familyStyles that are not in this list are sorted alphabetically after those
+   * that are.
+   *
+   * This only affects ordering. To restrict which familyStyles are available,
+   * use `includeFamilyStyle`.
+   *
+   * When not provided, Classic Solid is initially selected, if available, and
+   * the style picker is sorted alphabetically.
+   */
+  @Prop()
+  familyStyleOrder?: Array<Pick<FamilyStyle, 'family' | 'style'>>;
+
+  /**
    * For internal use when testing. This overrides the base URL to use for fetching
    * assets from a Kit. Under normal circumstances, this should not be set.
    * The default values will be set appropriately using pre-configured official CDN URLs.
@@ -373,6 +391,10 @@ export class FaIconChooser {
 
   activeSlotDefaults: any = {};
 
+  // Each fa-icon emits its definition only once, when it loads, so these must be
+  // kept across renders.
+  iconDefinitions: Map<string, IconDefinition> = new Map();
+
   embedSvgPrefixes: Set<string> = new Set([]);
 
   // Kit identity captured from the never-cached KIT_REVISION_QUERY probe. Both are folded
@@ -408,7 +430,17 @@ export class FaIconChooser {
   }
 
   getFamilies(): string[] {
-    return Object.keys(this.familyStyles).sort();
+    return sortByPreference(
+      Object.keys(this.familyStyles),
+      (this.familyStyleOrder || []).map(fs => fs.family),
+    );
+  }
+
+  getStylesForFamily(family: string): string[] {
+    return sortByPreference(
+      Object.keys(this.familyStyles[family] || {}),
+      (this.familyStyleOrder || []).filter(fs => fs.family === family).map(fs => fs.style),
+    );
   }
 
   selectFamilyStyle(family: string, style: string): void {
@@ -537,10 +569,6 @@ export class FaIconChooser {
 
   getSelectedPrefix(): string | undefined {
     return this.getPrefixForFamilyStyle(this.selectedFamily, this.selectedStyle);
-  }
-
-  getStylesForFamily(family: string): string[] {
-    return Object.keys(this.familyStyles[family] || {}).sort();
   }
 
   buildFamilyStyleReverseLookup(): void {
@@ -678,13 +706,25 @@ export class FaIconChooser {
       return;
     }
 
-    const filteredFamilies = Object.keys(this.familyStyles).sort();
+    const filteredFamilies = this.getFamilies();
     if (filteredFamilies.length === 0) return;
     const selectedFamily = filteredFamilies[0];
-    const stylesForSelectedFamily = Object.keys(this.familyStyles[selectedFamily] || {}).sort();
+    const stylesForSelectedFamily = this.getStylesForFamily(selectedFamily);
     if (stylesForSelectedFamily.length === 0) return;
     this.selectedFamily = selectedFamily;
     this.selectedStyle = stylesForSelectedFamily[0];
+  }
+
+  // Selects the first available familyStyle in familyStyleOrder, if any. This must run
+  // after all familyStyles have been added, including those for a kit's icon uploads,
+  // since any of them could be the most preferred.
+  selectPreferredFamilyStyle(): void {
+    const preferred = (this.familyStyleOrder || []).find(({ family, style }) => !!this.getPrefixForFamilyStyle(family, style));
+
+    if (preferred) {
+      this.selectedFamily = preferred.family;
+      this.selectedStyle = preferred.style;
+    }
   }
 
   resolvedVersion() {
@@ -697,11 +737,12 @@ export class FaIconChooser {
 
   async preload() {
     if (this.kitToken) {
-      return this.loadKitMetadata();
+      await this.loadKitMetadata();
     } else {
       this.updateFamilyStyles(DEFAULT_FAMILY_STYLES);
-      return Promise.resolve();
     }
+
+    this.selectPreferredFamilyStyle();
   }
 
   // Any slot for which the client does not provide content will be assigned
@@ -1274,15 +1315,18 @@ export class FaIconChooser {
           ) : size(this.filteredIcons()) > 0 ? (
             <div class="icon-listing">
               {this.filteredIcons().map(iconLookup => {
-                let iconDefinition = null;
+                const iconKey = `${iconLookup.prefix}-${iconLookup.iconName}`;
                 const setIconDefinition = (currentIconDefinition: IconDefinition) => {
                   if ('object' === typeof currentIconDefinition) {
-                    iconDefinition = { ...currentIconDefinition };
+                    this.iconDefinitions.set(iconKey, { ...currentIconDefinition });
                   }
                 };
                 return (
-                  <article class="wrap-icon" key={`${iconLookup.prefix}-${iconLookup.iconName}`}>
-                    <button class="icon subtle display-flex flex-column flex-items-center flex-content-center" onClick={() => this.emitIconChooserResult(iconDefinition)}>
+                  <article class="wrap-icon" key={iconKey}>
+                    <button
+                      class="icon subtle display-flex flex-column flex-items-center flex-content-center"
+                      onClick={() => this.emitIconChooserResult(this.iconDefinitions.get(iconKey))}
+                    >
                       <fa-icon
                         {...this.commonFaIconProps}
                         size="2x"

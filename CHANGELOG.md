@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 ---
 ## Unreleased
 
+### Added
+
+- added an optional `familyStyleOrder` prop, a list of familyStyles in order of preference. The first available one is initially selected, and the style picker is sorted in that order. Behavior is unchanged when it's not provided.
+
 ### Changed
 
 - Replaced the separate family and style dropdowns with a single style picker next to the search field. It shows a preview of every available family-style, grouped by family. Previews are only loaded once the picker is opened.

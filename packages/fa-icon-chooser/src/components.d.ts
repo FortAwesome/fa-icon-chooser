@@ -38,6 +38,10 @@ export namespace Components {
          */
         "_assetsBaseUrl": string | undefined;
         /**
+          * Optional list of familyStyles, in order of preference.  The first one that is available will be initially selected, and the style picker will be sorted in this order, grouped by family. Any available familyStyles that are not in this list are sorted alphabetically after those that are.  This only affects ordering. To restrict which familyStyles are available, use `includeFamilyStyle`.  When not provided, Classic Solid is initially selected, if available, and the style picker is sorted alphabetically.
+         */
+        "familyStyleOrder"?: Array<Pick<FamilyStyle, 'family' | 'style'>>;
+        /**
           * Callback function that returns the text body of a response that corresponds to an HTTP GET request for the given URL. For example, it would be the result of [Response.text()](https://developer.mozilla.org/en-US/docs/Web/API/Response/text).
          */
         "getUrlText": UrlTextFetcher;
@@ -131,6 +135,10 @@ declare namespace LocalJSX {
           * For internal use when testing. This overrides the base URL to use for fetching assets from a Kit. Under normal circumstances, this should not be set. The default values will be set appropriately using pre-configured official CDN URLs.
          */
         "_assetsBaseUrl"?: string | undefined;
+        /**
+          * Optional list of familyStyles, in order of preference.  The first one that is available will be initially selected, and the style picker will be sorted in this order, grouped by family. Any available familyStyles that are not in this list are sorted alphabetically after those that are.  This only affects ordering. To restrict which familyStyles are available, use `includeFamilyStyle`.  When not provided, Classic Solid is initially selected, if available, and the style picker is sorted alphabetically.
+         */
+        "familyStyleOrder"?: Array<Pick<FamilyStyle, 'family' | 'style'>>;
         /**
           * Callback function that returns the text body of a response that corresponds to an HTTP GET request for the given URL. For example, it would be the result of [Response.text()](https://developer.mozilla.org/en-US/docs/Web/API/Response/text).
          */
