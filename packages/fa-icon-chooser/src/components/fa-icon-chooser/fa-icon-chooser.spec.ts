@@ -247,7 +247,7 @@ describe('fa-icon-chooser', () => {
 describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
   // Mounts the component in kit mode with a configurable handleQuery and waits for
   // initial load. Returns the spec page and the handleQuery jest mock.
-  async function mountKit(handleQuery: any, kitMetadata: any = kitMetadataResponse) {
+  async function mountKit(handleQuery: any, kitMetadata: any = kitMetadataResponse, props: any = {}) {
     const page = await newSpecPage({ components: [FaIconChooser] });
 
     const getUrlText = jest.fn((url: string) => {
@@ -265,6 +265,7 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     el.handleQuery = handleQuery;
     el.getUrlText = getUrlText;
     el.setAttribute('kit-token', 'fake-kit-token');
+    Object.assign(el, props);
 
     // Provide user content for slots that otherwise render shared JSX nodes, which
     // cannot be re-rendered across tests in the same file under Stencil testing.
@@ -491,7 +492,7 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     const { page } = await mountKit(handleQuery);
 
     // Switch to classic/regular (far) with an empty query: its showcase fetch starts but stays pending.
-    page.rootInstance.selectStyle({ target: { value: 'regular' } });
+    page.rootInstance.selectFamilyStyle('classic', 'regular');
     await flushPromises();
     expect(page.rootInstance.isLoadingShowcase).toBe(true);
 
@@ -541,6 +542,29 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     expect(docs.some(d => d.includes('query SearchKit'))).toBe(false);
   });
 
+  it('applies familyStyleOrder when no kit token is present', async () => {
+    const page = await newSpecPage({ components: [FaIconChooser] });
+    const el = document.createElement('fa-icon-chooser');
+    el.handleQuery = jest.fn(() => Promise.resolve({ data: { search: [] } }));
+    el.getUrlText = jest.fn(() => {
+      page.win['FontAwesome'] = { dom: { css: () => '/* css */' } };
+      return Promise.resolve('// js');
+    });
+    el.familyStyleOrder = [{ family: 'classic', style: 'regular' }];
+    el.setAttribute('version', '6.0.0');
+    for (const name of ['start-view-detail', 'suggest-icon-upload', 'get-fontawesome-pro']) {
+      const slotEl = document.createElement('span');
+      slotEl.setAttribute('slot', name);
+      slotEl.textContent = `test:${name}`;
+      el.appendChild(slotEl);
+    }
+    page.body.appendChild(el);
+    await page.waitForChanges();
+
+    expect(page.rootInstance.selectedFamily).toBe('classic');
+    expect(page.rootInstance.selectedStyle).toBe('regular');
+  });
+
   // T014 [US2]
   it('lazily fetches the showcase per family-style and caches by prefix', async () => {
     const handleQuery = makeHandleQuery();
@@ -551,13 +575,13 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     expect(showcaseCalls(handleQuery)[0][1]).toEqual(expect.objectContaining({ selector: { prefix: 'fas' } }));
 
     // Switching to a new style triggers exactly one new fetch.
-    page.rootInstance.selectStyle({ target: { value: 'regular' } });
+    page.rootInstance.selectFamilyStyle('classic', 'regular');
     await page.waitForChanges();
     expect(showcaseCalls(handleQuery).length).toBe(2);
     expect(showcaseCalls(handleQuery)[1][1]).toEqual(expect.objectContaining({ selector: { prefix: 'far' } }));
 
     // Re-selecting an already-loaded style does not refetch (in-memory cache).
-    page.rootInstance.selectStyle({ target: { value: 'solid' } });
+    page.rootInstance.selectFamilyStyle('classic', 'solid');
     await page.waitForChanges();
     expect(showcaseCalls(handleQuery).length).toBe(2);
   });
@@ -568,7 +592,7 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     const { page } = await mountKit(handleQuery);
 
     const beforeCustom = showcaseCalls(handleQuery).length;
-    page.rootInstance.selectFamily({ target: { value: 'kit' } });
+    page.rootInstance.selectFamilyStyle('kit', 'custom');
     await page.waitForChanges();
 
     // No new showcase fetch for the custom family-style.
@@ -578,6 +602,53 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     const filtered = page.rootInstance.filteredIcons();
     expect(filtered.map((i: any) => i.iconName)).toContain('my-logo');
     filtered.forEach((i: any) => expect(i.prefix).toBe('fak'));
+  });
+
+  describe('style picker', () => {
+    const picker = (page: any) => {
+      const root = page.root.shadowRoot;
+      return {
+        toggle: root.querySelector('.style-picker-toggle'),
+        listbox: root.querySelector('[role="listbox"]'),
+        options: Array.from(root.querySelectorAll('.style-option')) as Array<any>,
+      };
+    };
+
+    it('only shows the options, and loads their previews, once opened', async () => {
+      const { page } = await mountKit(makeHandleQuery());
+      expect(picker(page).toggle.getAttribute('aria-label')).toBe('Icon style: Classic Solid');
+      expect(picker(page).toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(picker(page).listbox).toBeNull();
+
+      picker(page).toggle.click();
+      await page.waitForChanges();
+
+      expect(picker(page).toggle.getAttribute('aria-expanded')).toBe('true');
+      const groups = Array.from(picker(page).listbox.querySelectorAll('[role="group"]')).map((g: any) => g.getAttribute('aria-label'));
+      expect(groups).toEqual(['Classic', 'Kit', 'Kit Duotone']);
+      expect(picker(page).options.map(o => o.textContent.trim())).toEqual(['Brands', 'Regular', 'Solid', 'Custom', 'Custom']);
+      expect(picker(page).options.map(o => o.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true', 'false', 'false']);
+    });
+
+    it('selects a family-style with a single click, loads its showcase, and closes', async () => {
+      const handleQuery = makeHandleQuery();
+      const { page } = await mountKit(handleQuery);
+      picker(page).toggle.click();
+      await page.waitForChanges();
+      picker(page).options[1].click();
+      await page.waitForChanges();
+
+      expect(page.rootInstance.getSelectedPrefix()).toBe('far');
+      expect(showcaseCalls(handleQuery).map(c => c[1].selector.prefix)).toEqual(['fas', 'far']);
+      expect(picker(page).listbox).toBeNull();
+      expect(picker(page).toggle.getAttribute('aria-label')).toBe('Icon style: Classic Regular');
+    });
+
+    it('ignores family-styles that are not available', async () => {
+      const { page } = await mountKit(makeHandleQuery());
+      page.rootInstance.selectFamilyStyle('whiteboard', 'semibold');
+      expect(page.rootInstance.getSelectedPrefix()).toBe('fas');
+    });
   });
 
   // T016 [US2] — offered family-styles are limited to the kit subset
@@ -658,12 +729,112 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     expect(page.rootInstance.selectedStyle).toBe('solid');
   });
 
+  describe('familyStyleOrder', () => {
+    const kitWithFamilyStyles = (familyStyles: Array<any>) => ({
+      data: {
+        me: {
+          kit: {
+            ...kitMetadataResponse.data.me.kit,
+            familyStylesPaginated: { familyStyles: familyStyles.map(familyStyle => ({ familyStyle })) },
+          },
+        },
+      },
+    });
+
+    const kit = kitWithFamilyStyles([
+      { family: 'classic', style: 'solid', prefix: 'fas' },
+      { family: 'classic', style: 'regular', prefix: 'far' },
+      { family: 'classic', style: 'brands', prefix: 'fab' },
+      { family: 'sharp', style: 'solid', prefix: 'fass' },
+      { family: 'sharp', style: 'light', prefix: 'fasl' },
+    ]);
+
+    const stylePickerContents = async (page: any) => {
+      page.root.shadowRoot.querySelector('.style-picker-toggle').click();
+      await page.waitForChanges();
+      return Array.from(page.root.shadowRoot.querySelectorAll('.style-family')).map((group: any) => [
+        group.querySelector('.style-family-name').textContent,
+        ...Array.from(group.querySelectorAll('.style-option-name')).map((name: any) => name.textContent),
+      ]);
+    };
+
+    it('sorts alphabetically when not provided', async () => {
+      const { page } = await mountKit(makeHandleQuery(), kit);
+      expect(page.rootInstance.selectedFamily).toBe('classic');
+      expect(page.rootInstance.selectedStyle).toBe('solid');
+      expect(await stylePickerContents(page)).toEqual([
+        ['Classic', 'Brands', 'Regular', 'Solid'],
+        ['Kit', 'Custom'],
+        ['Kit Duotone', 'Custom'],
+        ['Sharp', 'Light', 'Solid'],
+      ]);
+    });
+
+    it('selects the first familyStyle, even when classic solid is available, and only loads its showcase', async () => {
+      const handleQuery = makeHandleQuery();
+      const familyStyleOrder = [
+        { family: 'sharp', style: 'solid' },
+        { family: 'classic', style: 'brands' },
+      ];
+      const { page } = await mountKit(handleQuery, kit, { familyStyleOrder });
+      expect(page.rootInstance.selectedFamily).toBe('sharp');
+      expect(page.rootInstance.selectedStyle).toBe('solid');
+      expect(showcaseCalls(handleQuery).map(c => c[1].selector.prefix)).toEqual(['fass']);
+    });
+
+    it('sorts the style picker by preference, with the remaining familyStyles alphabetically after', async () => {
+      const familyStyleOrder = [
+        { family: 'sharp', style: 'solid' },
+        { family: 'classic', style: 'regular' },
+      ];
+      const { page } = await mountKit(makeHandleQuery(), kit, { familyStyleOrder });
+      expect(await stylePickerContents(page)).toEqual([
+        ['Sharp', 'Solid', 'Light'],
+        ['Classic', 'Regular', 'Brands', 'Solid'],
+        ['Kit', 'Custom'],
+        ['Kit Duotone', 'Custom'],
+      ]);
+    });
+
+    it('skips familyStyles that are unavailable or excluded by includeFamilyStyle', async () => {
+      const { page } = await mountKit(makeHandleQuery(), kit, {
+        familyStyleOrder: [
+          { family: 'whiteboard', style: 'semibold' },
+          { family: 'sharp', style: 'light' },
+          { family: 'classic', style: 'regular' },
+        ],
+        includeFamilyStyle: (fs: any) => fs.family !== 'sharp',
+      });
+      expect(page.rootInstance.selectedFamily).toBe('classic');
+      expect(page.rootInstance.selectedStyle).toBe('regular');
+      expect(page.rootInstance.getFamilies()).toEqual(['classic', 'kit', 'kit-duotone']);
+    });
+
+    it('can prefer icon uploads over official familyStyles', async () => {
+      const handleQuery = makeHandleQuery();
+      const familyStyleOrder = [
+        { family: 'kit', style: 'custom' },
+        { family: 'classic', style: 'solid' },
+      ];
+      const { page } = await mountKit(handleQuery, kit, { familyStyleOrder });
+      expect(page.rootInstance.selectedFamily).toBe('kit');
+      expect(page.rootInstance.selectedStyle).toBe('custom');
+      expect(showcaseCalls(handleQuery)).toHaveLength(0);
+    });
+
+    it('keeps the default selection when none are available', async () => {
+      const { page } = await mountKit(makeHandleQuery(), kit, { familyStyleOrder: [{ family: 'whiteboard', style: 'semibold' }] });
+      expect(page.rootInstance.selectedFamily).toBe('classic');
+      expect(page.rootInstance.selectedStyle).toBe('solid');
+    });
+  });
+
   // T022 [US3] — custom-style search uses CUSTOM mode and resolves to uploads.
   it('searches custom family-styles with searchMode CUSTOM and renders uploads', async () => {
     const handleQuery = makeHandleQuery(searchKitCustomResponse);
     const { page } = await mountKit(handleQuery);
 
-    page.rootInstance.selectFamily({ target: { value: 'kit' } });
+    page.rootInstance.selectFamilyStyle('kit', 'custom');
     await page.waitForChanges();
 
     page.rootInstance.query = 'my';
@@ -728,7 +899,7 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     expect(page.rootInstance.filteredIcons().map((i: any) => i.iconName)).toContain('my-official');
 
     // Switch to the custom (kit) family while the query is still active.
-    page.rootInstance.selectFamily({ target: { value: 'kit' } });
+    page.rootInstance.selectFamilyStyle('kit', 'custom');
     await flushPromises();
     await page.waitForChanges();
 
@@ -747,14 +918,14 @@ describe('fa-icon-chooser kit mode (subset-aware search & showcase)', () => {
     const { page } = await mountKit(handleQuery);
 
     // Start on the custom (kit) family and search (CUSTOM). The upload shows under fak.
-    page.rootInstance.selectFamily({ target: { value: 'kit' } });
+    page.rootInstance.selectFamilyStyle('kit', 'custom');
     await page.waitForChanges();
     page.rootInstance.query = 'my';
     await page.rootInstance.updateQueryResults('my');
     expect(page.rootInstance.filteredIcons().map((i: any) => i.iconName)).toContain('my-logo');
 
     // Switch back to an official family while the query is still active.
-    page.rootInstance.selectFamily({ target: { value: 'classic' } });
+    page.rootInstance.selectFamilyStyle('classic', 'solid');
     await flushPromises();
     await page.waitForChanges();
 

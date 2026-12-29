@@ -386,3 +386,11 @@ export function truncateKitName(name?: string, max = 30): string {
 }
 
 export const Fragment = (_props, children) => [...children];
+
+// Sorts names in the order in which they first appear in preferredNames. Any names that
+// do not appear there are sorted alphabetically after those that do.
+export function sortByPreference(names: string[], preferredNames: string[]): string[] {
+  const preferred = Array.from(new Set(preferredNames)).filter(name => names.includes(name));
+  const others = names.filter(name => !preferred.includes(name)).sort();
+  return [...preferred, ...others];
+}
